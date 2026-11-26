@@ -87,9 +87,11 @@ is up. A summary follows, one line per plan. Each
 report gives the plan's time, from the app's launch to its close; cargo's `Finished … in` line is
 the build's. The summary gives each plan's time and the whole run's.
 
-Tags choose plans. `-t physics` runs only the plans tagged `physics`, `-x slow` skips those
-tagged `slow`, and either can be given more than once. A plan tagged `manual` is left out unless
-named by its path or chosen with `-t manual`. The summary lists the plans skipped.
+Tags choose among the plans in a directory. `-t physics` runs only the plans tagged `physics`,
+`-x slow` skips those tagged `slow`, and either can be given more than once. A plan tagged
+`manual` is left out unless chosen with `-t manual`. A plan named by its path always runs,
+whatever its tags, so `plans -x slow plans/fall.py` runs the quick plans and that one slow one.
+The summary lists the plans skipped.
 
 When the run is over, on macOS a sound plays (Glass if every plan passed, Basso if not) and a
 notification says how many passed; elsewhere the terminal bell rings. Until then, another plan's

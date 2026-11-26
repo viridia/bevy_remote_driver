@@ -8,6 +8,7 @@ from unittest import mock
 from bevy_remote_driver import Driver
 from bevy_remote_driver.run import (
     PlanError,
+    arguments,
     chosen,
     duration,
     environment,
@@ -118,6 +119,16 @@ class Loading(unittest.TestCase):
             self.write(name, "")
         self.assertEqual(plans_in([self.dir]), [self.dir / "a.json", self.dir / "b.py"])
 
+    def test_a_plan_given_twice_is_listed_once(self):
+        for name in ("a.json", "b.py"):
+            self.write(name, "")
+        # Named beside its directory, and again by another spelling of its path.
+        again = self.dir / "." / "b.py"
+        self.assertEqual(
+            plans_in([self.dir, self.dir / "b.py", again]),
+            [self.dir / "a.json", self.dir / "b.py"],
+        )
+
     def test_tags_are_a_list_of_strings(self):
         plan = self.write("plan.json", json.dumps({"bin": "app", "tags": "slow", "steps": []}))
         with self.assertRaisesRegex(PlanError, "list of strings"):
@@ -132,11 +143,21 @@ class Choosing(unittest.TestCase):
     def test_only_runs_plans_with_one_of_its_tags(self):
         self.assertTrue(chosen(["physics", "editor"], False, ["editor", "ui"], []))
         self.assertFalse(chosen(["physics"], False, ["editor"], []))
-        self.assertFalse(chosen([], True, ["editor"], []))
 
     def test_exclude_skips_plans_with_any_of_its_tags(self):
         self.assertFalse(chosen(["physics", "slow"], False, [], ["slow"]))
-        self.assertFalse(chosen(["slow"], True, [], ["slow"]))
+
+    def test_paths_may_follow_the_tags(self):
+        args = arguments(["plans", "-x", "editor", "plans/properties.py", "-t", "slow"])
+        self.assertEqual(args.paths, ["plans", "plans/properties.py"])
+        self.assertEqual((args.tag, args.exclude), (["slow"], ["editor"]))
+
+    def test_a_named_plan_runs_whatever_the_tags(self):
+        # `plans -x editor plans/properties.py`: the directory's editor plans are skipped, and the
+        # one named runs.
+        self.assertTrue(chosen(["editor"], True, [], ["editor"]))
+        self.assertTrue(chosen([], True, ["physics"], []))
+        self.assertTrue(chosen(["manual"], True, ["perf"], ["manual"]))
 
     def test_manual_runs_only_when_named_or_chosen(self):
         self.assertFalse(chosen(["manual"], False, [], []))

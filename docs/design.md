@@ -208,10 +208,11 @@ status is 0 on a pass, 1 on a failure and 2 when the plan could not run.
 Given several plans, or a directory standing for its `.py` and `.json` files, the command runs
 them in turn, one app at a time, so a project's whole suite takes one command and one approval.
 A failure does not stop the rest; an interruption does. Tags, which a plan lists in `TAGS` or
-`tags`, choose among them: `-t` runs only plans with one of the tags given, `-x` skips plans with
-any, and `manual` is skipped unless the plan is named by path or `-t manual` is given, so a
-directory run is the project's checks without its measurements; every plan is loaded first to read
-its tags. Each plan starts with a line naming it
+`tags`, choose among a directory's plans: `-t` runs only plans with one of the tags given, `-x`
+skips plans with any, and `manual` is skipped unless `-t manual` is given, so a directory run is
+the project's checks without its measurements. A plan named by path always runs, so one command
+takes a directory less a tag and a few plans with it; paths and tags may come in any order. Every
+plan is loaded first to read its tags. Each plan starts with a line naming it
 and its place in the run (`3 of 12`), printed before its build, since its report comes only at its
 end. Its window's title names it too, set on each launch, and a `caption` step adds which part of
 the plan is running, so someone watching the window can tell. A summary of one line per plan, with its time,

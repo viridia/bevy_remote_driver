@@ -6,9 +6,10 @@ A directory stands for every `.py` and `.json` file in it, except `.py` files wh
 with `_`, which are modules the plans import. Plans run one after another; a failed plan does not
 stop the rest, and a summary follows the last report.
 
-Tags choose plans: `-t TAG` runs only plans with one of the tags given, `-x TAG` skips plans with
-any of them. A plan tagged `manual` runs only when named by path or chosen with `-t manual`, so a
-directory run leaves it out. The summary lists the plans skipped.
+Tags choose among the plans a directory holds: `-t TAG` runs only plans with one of the tags
+given, `-x TAG` skips plans with any of them, and a plan tagged `manual` runs only when chosen
+with `-t manual`. A plan named by its path always runs, so `plans -x editor plans/scenery.py`
+runs the directory's other plans and that one editor plan. The summary lists the plans skipped.
 
 The workspace built is the one that holds the plan, from any working directory; a plan outside
 any Cargo workspace builds the working directory's. A JSON plan names its `bin` or its `example`,
@@ -266,28 +267,50 @@ def failed_step(driver, plan_path, error):
 
 def plans_in(paths):
     """The plans named by `paths`, a directory standing for its own `.py` and `.json` files, in name
-    order, less the `.py` modules named with a leading `_`."""
-    plans = []
+    order, less the `.py` modules named with a leading `_`. A plan given twice, as one named beside
+    its directory, is listed once, where it first comes."""
+    plans, seen = [], set()
     for path in map(Path, paths):
         if path.is_dir():
-            plans += sorted(
+            found = sorted(
                 p
                 for p in path.iterdir()
                 if p.suffix == ".json" or (p.suffix == ".py" and not p.name.startswith("_"))
             )
         else:
-            plans.append(path)
+            found = [path]
+        for plan in found:
+            if plan.resolve() not in seen:
+                seen.add(plan.resolve())
+                plans.append(plan)
     return plans
 
 
 def chosen(tags, named, only, exclude):
     """Whether a plan with `tags` runs, given the tags chosen with `-t` (`only`) and `-x`
-    (`exclude`); `named` says whether its path was given, rather than found in a directory."""
+    (`exclude`); `named` says whether its path was given, rather than found in a directory. A
+    named plan always runs: tags choose among the plans a directory holds."""
+    if named:
+        return True
     if only and not set(tags) & set(only):
         return False
     if set(tags) & set(exclude):
         return False
-    return named or MANUAL not in tags or MANUAL in only
+    return MANUAL not in tags or MANUAL in only
+
+
+def arguments(argv):
+    """The command's arguments: its paths, and the tags chosen and excluded. Paths may come
+    before or after the tags, as in `plans -x editor plans/properties.py`."""
+    parser = argparse.ArgumentParser(
+        prog="bevy-remote-driver",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("paths", nargs="*")
+    parser.add_argument("-t", "--tag", action="append", default=[])
+    parser.add_argument("-x", "--exclude", action="append", default=[])
+    return parser.parse_intermixed_args(argv)
 
 
 def tags_of(plan_path):
@@ -301,22 +324,14 @@ def tags_of(plan_path):
 def main(argv=None):
     """The `bevy-remote-driver` command: runs the plans `argv` names, and returns the exit
     status."""
-    parser = argparse.ArgumentParser(
-        prog="bevy-remote-driver",
-        description=__doc__,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    parser.add_argument("paths", nargs="*")
-    parser.add_argument("-t", "--tag", action="append", default=[])
-    parser.add_argument("-x", "--exclude", action="append", default=[])
-    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    args = arguments(sys.argv[1:] if argv is None else argv)
     if not args.paths:
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    named = {Path(path) for path in args.paths if not Path(path).is_dir()}
+    named = {Path(path).resolve() for path in args.paths if not Path(path).is_dir()}
     plans, skipped = [], []
     for plan_path in plans_in(args.paths):
-        runs = chosen(tags_of(plan_path), plan_path in named, args.tag, args.exclude)
+        runs = chosen(tags_of(plan_path), plan_path.resolve() in named, args.tag, args.exclude)
         (plans if runs else skipped).append(plan_path)
     if not plans:
         print("no plan has the tags chosen", file=sys.stderr)
