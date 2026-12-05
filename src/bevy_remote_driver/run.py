@@ -18,6 +18,7 @@ optionally its `package`, `tags` and `steps`. A Python plan sets `BIN` or `EXAMP
 """
 
 import argparse
+import contextlib
 import importlib.util
 import json
 import os
@@ -340,12 +341,13 @@ def main(argv=None):
         return 2
     start = time.monotonic()
     results = []
-    for number, plan_path in enumerate(plans, 1):
-        place = f" ({number} of {len(plans)})" if len(plans) > 1 else ""
-        status, seconds = run_plan(plan_path, place)
-        results.append((status, seconds, plan_path))
-        if status == 130:
-            break
+    with display_awake():
+        for number, plan_path in enumerate(plans, 1):
+            place = f" ({number} of {len(plans)})" if len(plans) > 1 else ""
+            status, seconds = run_plan(plan_path, place)
+            results.append((status, seconds, plan_path))
+            if status == 130:
+                break
     passed = sum(status == 0 for status, _, _ in results)
     if len(plans) > 1 or skipped:
         words = {0: "passed", 1: "FAILED", 2: "could not run", 130: "interrupted"}
@@ -358,6 +360,40 @@ def main(argv=None):
             print(f"skipped: {plan_path}")
     announce(passed, len(plans))
     return max(status for status, _, _ in results)
+
+
+@contextlib.contextmanager
+def display_awake():
+    """Keeps the display from sleeping or blanking while the run lasts, since a covered or blanked
+    window takes empty screenshots and slows frames, and a run can outlast the idle timeout with no
+    one at the keyboard: on macOS `caffeinate -d`, which also ends with this process; on Linux
+    GNOME's `gnome-session-inhibit`; on Windows `SetThreadExecutionState`. Where none applies, says
+    so once and runs anyway."""
+    helper = None
+    if sys.platform == "darwin" and shutil.which("caffeinate"):
+        helper = ["caffeinate", "-d", "-w", str(os.getpid())]
+    elif sys.platform.startswith("linux") and shutil.which("gnome-session-inhibit"):
+        helper = ["gnome-session-inhibit", "--inhibit", "idle", "--inhibit-only"]
+    if helper:
+        process = subprocess.Popen(helper, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            yield
+        finally:
+            process.terminate()
+        return
+    if sys.platform == "win32":
+        import ctypes
+
+        continuous, display_required = 0x80000000, 0x00000002
+        kernel = ctypes.windll.kernel32
+        kernel.SetThreadExecutionState(continuous | display_required)
+        try:
+            yield
+        finally:
+            kernel.SetThreadExecutionState(continuous)
+        return
+    print("the display may sleep during the run: no way to keep it awake here", file=sys.stderr)
+    yield
 
 
 def duration(seconds):

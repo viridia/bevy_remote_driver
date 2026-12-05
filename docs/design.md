@@ -221,6 +221,14 @@ once, since a window closing does not tell a developer working elsewhere whether
 forward: on macOS a sound (Glass for a pass, Basso otherwise) and a notification, elsewhere the
 terminal bell.
 
+While the run lasts it keeps the display awake, since a run outlasts the idle timeout with no one
+at the keyboard, a blanked or covered window gives empty screenshots and slower frames, and moving
+the mouse to wake it can land on a window mid-step. On macOS it starts `caffeinate -d -w <pid>`,
+which ends with the run even if the run crashes; on Linux `gnome-session-inhibit --inhibit idle`,
+since GNOME's blanking does not heed logind's idle lock (`systemd-inhibit`); on Windows
+`SetThreadExecutionState` through `ctypes`, keeping the standard library alone (D5). Elsewhere a
+line says the display may sleep, and the run goes on.
+
 Consecutive inputs land on distinct frames (DR3.5). After writing an input the client reads
 `frame_count`, and it does not write the next input until the count has passed that value. The read
 is answered no earlier than the frame the input was, since BRP answers requests in order, so a

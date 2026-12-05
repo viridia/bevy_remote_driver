@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,7 @@ from bevy_remote_driver.run import (
     PlanError,
     arguments,
     chosen,
+    display_awake,
     duration,
     environment,
     failed_step,
@@ -214,6 +216,40 @@ class Environments(unittest.TestCase):
         env = self.environment("win32", "/target/debug/app")
         self.assertNotIn("LD_LIBRARY_PATH", env)
         self.assertNotIn("DYLD_FALLBACK_LIBRARY_PATH", env)
+
+
+class DisplayAwake(unittest.TestCase):
+    def helper(self, platform, found):
+        """The command `display_awake` starts on `platform` where `which` finds the programs
+        `found`, and whether it ended the helper; `None` where it started none."""
+        popen = mock.MagicMock()
+        with (
+            mock.patch("sys.platform", platform),
+            mock.patch("shutil.which", lambda name: name if name in found else None),
+            mock.patch("subprocess.Popen", popen),
+            mock.patch("sys.stderr"),
+            display_awake(),
+        ):
+            pass
+        if not popen.called:
+            return None
+        return popen.call_args.args[0], popen.return_value.terminate.called
+
+    def test_macos_holds_caffeinate_until_the_run_ends(self):
+        command, ended = self.helper("darwin", {"caffeinate"})
+        self.assertEqual(command[:2], ["caffeinate", "-d"])
+        self.assertEqual(command[2:], ["-w", str(os.getpid())])
+        self.assertTrue(ended)
+
+    def test_linux_inhibits_idle_through_gnome(self):
+        command, ended = self.helper("linux", {"gnome-session-inhibit"})
+        self.assertEqual(command[0], "gnome-session-inhibit")
+        self.assertIn("idle", command)
+        self.assertTrue(ended)
+
+    def test_without_a_helper_the_run_goes_on(self):
+        self.assertIsNone(self.helper("linux", set()))
+        self.assertIsNone(self.helper("freebsd", {"caffeinate"}))
 
 
 if __name__ == "__main__":

@@ -97,6 +97,10 @@ When the run is over, on macOS a sound plays (Glass if every plan passed, Basso 
 notification says how many passed; elsewhere the terminal bell rings. Until then, another plan's
 window may come forward at any moment.
 
+While the run lasts, the display does not sleep or blank, so you need not move the mouse to keep
+it awake: on macOS through `caffeinate`, on Linux with GNOME through `gnome-session-inhibit`, and
+on Windows by itself. Elsewhere the run says it cannot, and goes on.
+
 Screenshot steps bring the app's window to the front, taking focus from whatever had it.
 
 Output goes to `remote-driver/<target>/<plan>/` under Cargo's target directory (usually

@@ -346,7 +346,12 @@ class Driver:
     def exits(self, code, seconds=10):
         """Presses a key that should quit the app, and waits up to `seconds` for the app to stop
         answering. The key is not released, since the app has gone."""
-        self._key(code, {"state": "Pressed"})
+        try:
+            self._key(code, {"state": "Pressed"})
+        except OSError:
+            # Gone before the press was answered: a key acted on the frame it landed.
+            self.exited = True
+            return
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             try:
