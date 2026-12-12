@@ -171,12 +171,15 @@ def environment(binary, package_dir, port, settings_dir):
     variable = LIBRARY_PATH_VARIABLES.get(sys.platform)
     if variable:
         # `dynamic_linking` leaves the binary without an rpath to the toolchain's libstd, or to the
-        # Bevy dylib in `deps/`, which is beside a bin and one level above an example.
+        # Bevy dylib. Cargo uplifts the dylib beside a bin and one level above an example; older
+        # Cargo also left it, unhashed, in `deps/` beside those, which newer Cargo does not.
         libdir = subprocess.run(
             ["rustc", "--print", "target-libdir"], stdout=subprocess.PIPE, text=True, check=True
         ).stdout.strip()
         paths = [
             libdir,
+            str(binary.parent),
+            str(binary.parent.parent),
             str(binary.parent / "deps"),
             str(binary.parent.parent / "deps"),
             env.get(variable),
