@@ -54,6 +54,20 @@ sections. Decisions here are `D<n>`, deferrals `X<n>`.
 
 ## Next
 
+47. **Errors in the log fail the plan** (the author, from Panoply, 2026-12-07, where a goal's
+   `when` logged an ERROR in play and no plan said so). After the app
+   closes, `run_plan` strips the ANSI colour from `app.log`, which a plain search for ERROR misses,
+   and collects its ERROR lines. The report gains an `errors:` section, each distinct line once
+   with its count; the summary gives each plan's count. A plan that passed its steps fails on an
+   ERROR line no step expected. A plan that provokes an error says so with a step where it does,
+   `expect_error(text)`, which waits, as other steps do, for an ERROR line containing `text` and
+   claims it, failing if none comes; so an expected error that stops happening fails too. The
+   report marks claimed lines as expected. Settled in the chunk: whether one step claims a line
+   logged several times (Panoply's realm plan logs each missing path twice), or takes a count.
+   WARN lines are not read: Panoply logs thousands. DD4.3, `writing-plans.md` and the step's
+   docstring say so; unit tests for the scan, colour stripped, and claiming. *Gate:* Panoply's
+   PAN189 landed, its plans' logs clean or their errors' steps ready to add; `arbor_day`'s and
+   `bevy_action_map`'s plans run once to see what they log.
 39. **A plan's own assertion fails the plan, not the run** (the author, from Panoply,
    2026-11-01). `run_plan` catches `StepFailed`, `BrpError` and `OSError` around `run(driver)`;
    an `assert` in a plan's Python (Panoply's `scroll.py`: `assert not created, ...`) raises
