@@ -110,11 +110,13 @@ Output goes to `remote-driver/<target>/<plan>/` under Cargo's target directory (
 
 ## Reading a failure
 
-The exit status is 0 on a pass, 1 when a step failed, 2 when the plan or the build could not run.
-For several plans it is the worst of theirs.
+The exit status is 0 on a pass, 1 when a step or the plan's own Python failed, 2 when the plan or
+the build could not run. For several plans it is the worst of theirs.
 
 1. **The report first.** It names the failing step by number, and for a Python plan the line that
-   called it, with what the step expected and what it found, and whether the app had exited.
+   called it, with what the step expected and what it found, and whether the app had exited. When
+   the plan's own Python fails between steps, as an `assert` does, the report says `after step 5`,
+   with the line and the error; step 5 itself passed.
 2. **Then the log**, for what the app did: panics, errors, its own logging.
 3. **Then the screenshots.**
 

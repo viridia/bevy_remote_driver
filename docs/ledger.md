@@ -51,6 +51,7 @@ sections. Decisions here are `D<n>`, deferrals `X<n>`.
 | 44 | Bevy main bumped to `a35f1b5` (D2), with `bevy_action_map`, `bevy_immediate`, `arbor_day` and Panoply. BRP's input methods now answer once their last event is sent, with nothing (bevy#26462), where they answered at once with `{ frame }`; `_input` takes either, keeping the next input on a later frame. So `key(hold=…)` and `click(hold=…)` return after the release, which closes X15. The testbed's `HeldReader` takes the `CowArc` paths `AssetReader` now passes (bevy#26092). DD5.1 follows. Verified: clippy clean on all targets in `testbed/`; testbed `panel.py` (9), `smoke.json` (17), `state.py` (18), `typing.py` (9); Panoply's three plans. |
 | 45 | A plan named by path always runs, whatever `-t`, `-x` or `manual` say: tags choose among a directory's plans (the author, from Panoply, whose recipe is a directory less its editor plans and the editor area a change touched). Paths may follow the tags (`parse_intermixed_args`, in a new `arguments`), where argparse refused `plans -x editor plans/properties.py`. A plan given twice, as one named beside its directory, runs once, where it first comes; paths compare resolved. The usage, DD and `writing-plans.md` say so. Verified: ruff clean, 37 unit tests (three new, one changed); Panoply's run of `plans -x editor plans/properties.py`, 6 of 6, before the dedupe, which ran `properties.py` twice. |
 | 46 | The display stays awake while a run lasts (the author, from Panoply, 2026-12-05, whose `perf.py` took an empty screenshot when the screen blanked mid-run, and whose runs needed the mouse moved, which broke a step when it landed at the wrong time). `display_awake` wraps the run's plans: on macOS `caffeinate -d -w <pid>`, on Linux `gnome-session-inhibit --inhibit idle --inhibit-only`, on Windows `SetThreadExecutionState`; elsewhere one line says it cannot, and the run goes on. Wrapping the command in `caffeinate` was no answer, since a prefix stops a project's allow rule matching. DD4.3 and `writing-plans.md` (Running a plan) say so. Verified: ruff clean, 40 unit tests (three new); testbed plans on macOS. Not run on Linux or Windows. |
+| 39 | A plan's own error fails the plan, not the run (the author, from Panoply, 2026-11-01, and again 2026-12-27, when `actors.py`'s `assert` ended a run at plan 1 of 9). `run_plan` takes any `Exception` around `run(driver)` as a failure, status 1; `PlanError` still means the plan could not run, and an interruption still ends the run. An error the driver does not raise itself is reported by its type and message (`described_error`), with the line that raised it when that is outside the plan; `failed_step` says `after step 5` when no step raised it, since step 5 passed. `App.close` ignores any error from `exit`, so the app is always killed. `load` refuses invalid JSON, a JSON plan without `steps` and a Python plan without `run` as plans that could not run, where each ended the run. DD4.3 and `writing-plans.md` (Reading a failure) say so. Verified: ruff clean, 45 unit tests (five new, four of them running plans through `main` with the app stubbed); testbed `panel.py` (9), `smoke.json` (17), `state.py` (18), `typing.py` (9). |
 
 ## Next
 
@@ -68,15 +69,6 @@ sections. Decisions here are `D<n>`, deferrals `X<n>`.
    docstring say so; unit tests for the scan, colour stripped, and claiming. *Gate:* Panoply's
    PAN189 landed, its plans' logs clean or their errors' steps ready to add; `arbor_day`'s and
    `bevy_action_map`'s plans run once to see what they log.
-39. **A plan's own assertion fails the plan, not the run** (the author, from Panoply,
-   2026-11-01). `run_plan` catches `StepFailed`, `BrpError` and `OSError` around `run(driver)`;
-   an `assert` in a plan's Python (Panoply's `scroll.py`: `assert not created, ...`) raises
-   `AssertionError`, which escapes, prints a traceback and ends a directory run, so the plans
-   after it never run and no summary is printed. Catch `AssertionError` there as a failed plan:
-   its message as `found:`, and the plan's line from the traceback in place of the failed step.
-   Decide whether any other exception from plan code (a `KeyError` on a BRP reply, say) is the
-   same: the plan failed, the run goes on. The client's own can escape too: a `TypeError` reading
-   `input.key`'s new empty reply (chunk 44) ended Panoply's run at its first plan. A unit test with a plan whose `run` asserts.
 43. **Windows** (the author, 2026-11-04: the driver is to be recommended to other Bevy
    developers, and has never run there). Add `"win32": "PATH"` to `LIBRARY_PATH_VARIABLES`, join
    with `os.pathsep`, and name UTF-8 in `load`'s `read_text` and the report's `write_text`. Add

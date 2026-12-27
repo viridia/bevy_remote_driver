@@ -103,6 +103,8 @@ def load(plan_path):
         driver = getattr(module, "DRIVER", Driver)
         if not (isinstance(driver, type) and issubclass(driver, Driver)):
             raise PlanError(f"`DRIVER` is not a subclass of `Driver`: {driver!r}")
+        if not callable(getattr(module, "run", None)):
+            raise PlanError("the plan defines no `run(driver)`")
         return (
             target_of(getattr(module, "BIN", None), getattr(module, "EXAMPLE", None)),
             getattr(module, "PACKAGE", None),
@@ -111,7 +113,12 @@ def load(plan_path):
             driver,
             tags_from(getattr(module, "TAGS", [])),
         )
-    plan = json.loads(plan_path.read_text())
+    try:
+        plan = json.loads(plan_path.read_text())
+    except ValueError as error:
+        raise PlanError(f"the plan is not valid JSON: {error}") from error
+    if not (isinstance(plan, dict) and isinstance(plan.get("steps"), list)):
+        raise PlanError("a JSON plan is an object with a list of `steps`")
     steps = plan["steps"]
 
     def run(driver):
@@ -245,11 +252,10 @@ class App:
 
     def close(self, driver):
         if self.process.poll() is None and driver is not None and not driver.exited:
-            try:
+            # Whatever goes wrong, the app is killed below.
+            with contextlib.suppress(Exception):
                 driver.exit()
                 self.process.wait(EXIT_SECONDS)
-            except (OSError, BrpError, subprocess.TimeoutExpired):
-                pass
         if self.process.poll() is None:
             self.process.kill()
             self.process.wait()
@@ -257,15 +263,39 @@ class App:
 
 def failed_step(driver, plan_path, error):
     """Which step failed: its number and text, for a Python plan the line that called it, and the
-    caption in force."""
-    lines = [f"step {len(driver.steps)}: {driver.steps[-1]}" if driver.steps else "before any step"]
-    if error is not None and plan_path.suffix == ".py":
-        for frame in reversed(traceback.extract_tb(error.__traceback__)):
+    caption in force. An error raised between steps, as by a plan's `assert`, comes `after` the
+    last one, which passed."""
+    frames = traceback.extract_tb(error.__traceback__) if error is not None else []
+    if driver.steps:
+        # `recorded` is the wrapper `step` puts around every step.
+        between = error is not None and all(frame.name != "recorded" for frame in frames)
+        place = "after step" if between else "step"
+        lines = [f"{place} {len(driver.steps)}: {driver.steps[-1]}"]
+    else:
+        lines = ["before any step"]
+    if plan_path.suffix == ".py":
+        for frame in reversed(frames):
             if Path(frame.filename).resolve() == plan_path.resolve():
                 lines.append(f"at {plan_path}:{frame.lineno}")
                 break
     if driver.current_caption is not None:
         lines.append(f"caption: {driver.current_caption}")
+    return lines
+
+
+def described_error(plan_path, error):
+    """What went wrong: what a step expected and found, or the error's message. One the driver does
+    not raise itself is named by its type, since its message may be empty (a bare `assert`) or
+    bare (a `KeyError`'s key), with the line that raised it where that is outside the plan."""
+    if isinstance(error, StepFailed):
+        return [f"expected: {error.expected}", f"found: {error.found}"]
+    if isinstance(error, (BrpError, OSError)):
+        return [f"error: {error}"]
+    message = str(error)
+    lines = [f"error: {type(error).__name__}" + (f": {message}" if message else "")]
+    raised = traceback.extract_tb(error.__traceback__)[-1]
+    if Path(raised.filename).resolve() != plan_path.resolve():
+        lines.append(f"raised at {raised.filename}:{raised.lineno}")
     return lines
 
 
@@ -456,14 +486,15 @@ def run_plan(plan_path, place=""):
                 driver = app.connect(lambda: driver_class(port, out_dir, app))
                 run(driver)
                 report.append(f"passed: {len(driver.steps)} steps")
-            except (StepFailed, BrpError, OSError) as error:
+            except PlanError:
+                # The plan could not run, which is reported below.
+                raise
+            except Exception as error:  # noqa: BLE001
+                # Any error is the plan's alone, so the plans after it still run.
                 status = 1
                 report.append("FAILED")
                 report += failed_step(driver, plan_path, error) if driver else []
-                if isinstance(error, StepFailed):
-                    report += [f"expected: {error.expected}", f"found: {error.found}"]
-                else:
-                    report.append(f"error: {error}")
+                report += described_error(plan_path, error)
                 if app.process.poll() is not None:
                     report.append(f"the app had exited, with code {app.process.returncode}")
             except KeyboardInterrupt:

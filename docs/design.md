@@ -202,8 +202,9 @@ directory (from `cargo metadata`, so `CARGO_TARGET_DIR` is respected), emptied f
 screenshots, the app's saved settings and `report.txt`. The report is also printed. It gives the
 plan's time, from the launch to the close, not counting the build. A failure gives the step's number and
 text, the caption in force, what it expected, what it found, whether the app had exited, and those
-paths (DR6.3). The exit
-status is 0 on a pass, 1 on a failure and 2 when the plan could not run.
+paths (DR6.3). Any exception from the plan's Python is a failure too, reported by its type and
+message, `after` the last step when no step raised it, with the line that raised it when that is
+outside the plan. The exit status is 0 on a pass, 1 on a failure and 2 when the plan could not run.
 
 Given several plans, or a directory standing for its `.py` and `.json` files, the command runs
 them in turn, one app at a time, so a project's whole suite takes one command and one approval.

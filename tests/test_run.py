@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -6,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from bevy_remote_driver import Driver
+from bevy_remote_driver import Driver, step
 from bevy_remote_driver.run import (
     PlanError,
     arguments,
@@ -16,6 +18,7 @@ from bevy_remote_driver.run import (
     environment,
     failed_step,
     load,
+    main,
     plans_in,
 )
 
@@ -112,6 +115,16 @@ class Loading(unittest.TestCase):
         with self.assertRaisesRegex(PlanError, "did not load"):
             load(plan)
 
+    def test_a_plan_without_its_steps_is_refused(self):
+        for name, text, message in (
+            ("broken.json", "{", "not valid JSON"),
+            ("list.json", "[]", "list of `steps`"),
+            ("none.json", '{"bin": "app"}', "list of `steps`"),
+            ("none.py", 'BIN = "app"\n', "defines no `run"),
+        ):
+            with self.subTest(name), self.assertRaisesRegex(PlanError, message):
+                load(self.write(name, text))
+
     def test_a_missing_plan_is_refused(self):
         with self.assertRaisesRegex(PlanError, "no plan"):
             load(self.dir / "missing.py")
@@ -177,6 +190,83 @@ class Failures(unittest.TestCase):
         self.assertEqual(
             failed_step(driver, plan, None), ["step 2: click('B')", "caption: the menu"]
         )
+
+
+class StubDriver:
+    """A driver with no app behind it, for running a plan through `main`."""
+
+    def __init__(self):
+        self.steps = []
+        self.screenshots = []
+        self.current_caption = None
+
+    @step
+    def click(self, target):
+        pass
+
+    @step
+    def broken(self):
+        raise TypeError("no reply")
+
+
+class Running(unittest.TestCase):
+    def run_plans(self, **plans):
+        """Runs Python plans, given as the bodies of their `run`, by `main`. Returns its exit
+        status, what it printed, and the folder that held the plans."""
+        app = mock.MagicMock()
+        app.connect.side_effect = lambda attach: StubDriver()
+        app.process.poll.return_value = None
+        printed = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder:
+            for name, body in plans.items():
+                text = f'BIN = "app"\ndef run(driver):\n    {body}\n'
+                (Path(folder) / f"{name}.py").write_text(text)
+            with (
+                mock.patch.multiple(
+                    "bevy_remote_driver.run",
+                    target_dir=lambda cwd: Path(folder) / "target",
+                    build=lambda *args: (Path("app"), Path(folder)),
+                    environment=lambda *args: {},
+                    App=lambda *args: app,
+                    display_awake=contextlib.nullcontext,
+                    announce=mock.DEFAULT,
+                ),
+                contextlib.redirect_stdout(printed),
+            ):
+                status = main([folder])
+        self.assertEqual(app.close.call_count, printed.getvalue().count("running: "))
+        return status, printed.getvalue(), folder
+
+    def test_a_failed_assert_fails_its_plan_and_the_next_one_runs(self):
+        status, printed, folder = self.run_plans(
+            a='driver.click("A"); assert False, "none left"', b='driver.click("B")'
+        )
+        self.assertEqual(status, 1)
+        self.assertIn(
+            f"FAILED\nafter step 1: click('A')\nat {folder}/a.py:3\n"
+            "error: AssertionError: none left\n",
+            printed,
+        )
+        self.assertNotIn("raised at", printed)
+        self.assertIn("passed: 1 steps", printed)
+        self.assertIn("1 of 2 plans passed", printed)
+
+    def test_an_error_without_a_message_is_named_by_its_type(self):
+        _, printed, _ = self.run_plans(a="assert False")
+        self.assertIn("before any step\n", printed)
+        self.assertIn("error: AssertionError\n", printed)
+
+    def test_an_error_inside_a_step_names_the_step_and_where_it_was_raised(self):
+        status, printed, folder = self.run_plans(a="driver.broken()")
+        self.assertEqual(status, 1)
+        self.assertIn(f"FAILED\nstep 1: broken()\nat {folder}/a.py:3\n", printed)
+        self.assertIn(f"error: TypeError: no reply\nraised at {__file__}:", printed)
+
+    def test_an_interruption_ends_the_run(self):
+        status, printed, _ = self.run_plans(a="raise KeyboardInterrupt", b="pass")
+        self.assertEqual(status, 130)
+        self.assertIn("interrupted\nbefore any step\n", printed)
+        self.assertNotIn("(2 of 2)", printed)
 
 
 class Durations(unittest.TestCase):
