@@ -11,6 +11,10 @@ given, `-x TAG` skips plans with any of them, and a plan tagged `manual` runs on
 with `-t manual`. A plan named by its path always runs, so `plans -x editor plans/scenery.py`
 runs the directory's other plans and that one editor plan. The summary lists the plans skipped.
 
+A plan of stages (`Stages`) runs those whose tags are chosen, a stage's name being one of them, so
+`plans -t smoke -t combat` runs every stage tagged with either, and `plans -t guard_talks` that one
+stage. Named by its path, it runs them all.
+
 The workspace built is the one that holds the plan, from any working directory; a plan outside
 any Cargo workspace builds the working directory's. A JSON plan names its `bin` or its `example`,
 optionally its `package`, `tags` and `steps`. A Python plan sets `BIN` or `EXAMPLE`, optionally
@@ -32,6 +36,7 @@ import urllib.error
 from pathlib import Path
 
 from .driver import BrpError, Driver, StepFailed
+from .stages import Stages
 
 STARTUP_SECONDS = 60
 EXIT_SECONDS = 3
@@ -84,7 +89,7 @@ def tags_from(value):
 
 def load(plan_path):
     """The plan's target, package, features, a function running its steps on a driver, the
-    driver's class, and the plan's tags."""
+    driver's class, the plan's tags, and its `Stages`, or `None`."""
     if not plan_path.is_file():
         raise PlanError(f"no plan at {plan_path}")
     if plan_path.suffix == ".py":
@@ -105,6 +110,7 @@ def load(plan_path):
             raise PlanError(f"`DRIVER` is not a subclass of `Driver`: {driver!r}")
         if not callable(getattr(module, "run", None)):
             raise PlanError("the plan defines no `run(driver)`")
+        stages = getattr(module, "stage", None)
         return (
             target_of(getattr(module, "BIN", None), getattr(module, "EXAMPLE", None)),
             getattr(module, "PACKAGE", None),
@@ -112,6 +118,7 @@ def load(plan_path):
             module.run,
             driver,
             tags_from(getattr(module, "TAGS", [])),
+            stages if isinstance(stages, Stages) else None,
         )
     try:
         plan = json.loads(plan_path.read_text())
@@ -132,7 +139,7 @@ def load(plan_path):
 
     target = target_of(plan.get("bin"), plan.get("example"))
     tags = tags_from(plan.get("tags", []))
-    return target, plan.get("package"), plan.get("features"), run, Driver, tags
+    return target, plan.get("package"), plan.get("features"), run, Driver, tags, None
 
 
 def build(target, package, features, cwd):
@@ -320,17 +327,18 @@ def plans_in(paths):
     return plans
 
 
-def chosen(tags, named, only, exclude):
-    """Whether a plan with `tags` runs, given the tags chosen with `-t` (`only`) and `-x`
-    (`exclude`); `named` says whether its path was given, rather than found in a directory. A
-    named plan always runs: tags choose among the plans a directory holds."""
+def chosen(tags, named, only, exclude, stage=None):
+    """Whether a plan with `tags`, or its stage named `stage`, runs, given the tags chosen with
+    `-t` (`only`) and `-x` (`exclude`); `named` says whether the plan's path was given, rather than
+    found in a directory. A named plan always runs: tags choose among the plans a directory
+    holds."""
     if named:
         return True
     if only and not set(tags) & set(only):
         return False
     if set(tags) & set(exclude):
         return False
-    return MANUAL not in tags or MANUAL in only
+    return MANUAL not in tags or MANUAL in only or stage in only
 
 
 def arguments(argv):
@@ -347,12 +355,41 @@ def arguments(argv):
     return parser.parse_intermixed_args(argv)
 
 
-def tags_of(plan_path):
-    """The plan's tags; none for a plan that does not load, whose error its run reports."""
-    try:
-        return load(plan_path)[-1]
-    except PlanError:
-        return []
+def choose(plans, named, only, exclude):
+    """Splits `plans` into those to run, each with the names of its stages to run, `None` for all,
+    and those skipped. `named` holds the resolved paths of the plans given by path. A plan that does
+    not load always runs, so that its error is reported. A tag in `only` that nothing has is a
+    `PlanError`, unless a plan did not load, whose tag it may be."""
+    running, skipped = [], []
+    known, broken = set(), False
+    for plan_path in plans:
+        by_path = plan_path.resolve() in named
+        try:
+            *_, tags, stages = load(plan_path)
+        except PlanError:
+            broken = True
+            running.append((plan_path, None))
+            continue
+        known.update(tags)
+        if stages is None:
+            runs, picked = chosen(tags, by_path, only, exclude), None
+        else:
+            known.update(*stages.tags.values())
+            picked = [
+                name
+                for name, own in stages.tags.items()
+                # A stage's name chooses it even in a plan tagged `manual`.
+                if chosen([*tags, *own], by_path, only, exclude, name)
+            ]
+            runs = bool(picked)
+        if runs:
+            running.append((plan_path, picked))
+        else:
+            skipped.append(plan_path)
+    unknown = sorted(set(only) - known)
+    if unknown and not broken:
+        raise PlanError(f"no plan or stage has the tag {', '.join(unknown)}")
+    return running, skipped
 
 
 def main(argv=None):
@@ -363,10 +400,11 @@ def main(argv=None):
         print(__doc__.strip(), file=sys.stderr)
         return 2
     named = {Path(path).resolve() for path in args.paths if not Path(path).is_dir()}
-    plans, skipped = [], []
-    for plan_path in plans_in(args.paths):
-        runs = chosen(tags_of(plan_path), plan_path.resolve() in named, args.tag, args.exclude)
-        (plans if runs else skipped).append(plan_path)
+    try:
+        plans, skipped = choose(plans_in(args.paths), named, args.tag, args.exclude)
+    except PlanError as error:
+        print(error, file=sys.stderr)
+        return 2
     if not plans:
         print("no plan has the tags chosen", file=sys.stderr)
         for plan_path in skipped:
@@ -375,9 +413,9 @@ def main(argv=None):
     start = time.monotonic()
     results = []
     with display_awake():
-        for number, plan_path in enumerate(plans, 1):
+        for number, (plan_path, picked) in enumerate(plans, 1):
             place = f" ({number} of {len(plans)})" if len(plans) > 1 else ""
-            status, seconds = run_plan(plan_path, place)
+            status, seconds = run_plan(plan_path, place, picked)
             results.append((status, seconds, plan_path))
             if status == 130:
                 break
@@ -452,15 +490,18 @@ def announce(passed, total):
     )
 
 
-def run_plan(plan_path, place=""):
-    """Runs one plan, prints its report and returns its exit status and the seconds from the app's
-    launch to its close, or `None` if it never launched. A line naming the plan, and `place`, its
-    place in the run, comes first, so the plan whose window is up can be told."""
+def run_plan(plan_path, place="", picked=None):
+    """Runs one plan, or only its stages named in `picked`, prints its report and returns its exit
+    status and the seconds from the app's launch to its close, or `None` if it never launched. A
+    line naming the plan, and `place`, its place in the run, comes first, so the plan whose window
+    is up can be told."""
     # Flushed, so it comes out before the build's output, which goes to stderr.
     print(f"running: {plan_path}{place}", flush=True)
     cwd = cargo_dir(plan_path)
     try:
-        target, package, features, run, driver_class, _ = load(plan_path)
+        target, package, features, run, driver_class, _, stages = load(plan_path)
+        if stages is not None:
+            stages.chosen = picked
         out_dir = target_dir(cwd) / "remote-driver" / target[1] / plan_path.stem
     except PlanError as error:
         print(f"could not run: {error}", file=sys.stderr)
@@ -510,6 +551,9 @@ def run_plan(plan_path, place=""):
 
     if seconds is not None:
         report.append(f"time: {duration(seconds)}")
+    if stages is not None and stages.times:
+        report.append(f"stages: {len(stages.times)} of {len(stages.checks)}")
+        report += [f"  {name}: {duration(took)}" for name, took in stages.times]
     report.append(f"log: {log_path}")
     for path in driver.screenshots if driver else []:
         report.append(f"screenshot: {path}")

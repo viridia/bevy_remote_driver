@@ -8,10 +8,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from bevy_remote_driver import Driver, step
+from bevy_remote_driver import Driver, Stages, step
 from bevy_remote_driver.run import (
     PlanError,
     arguments,
+    choose,
     chosen,
     display_awake,
     duration,
@@ -49,10 +50,10 @@ class Loading(unittest.TestCase):
     def test_a_json_plan_runs_its_steps(self):
         steps = [{"click": "Menu/Start", "hold": 3}, {"absent": "Panel"}]
         plan = self.write("plan.json", json.dumps({"bin": "app", "steps": steps}))
-        target, package, features, run, driver_class, tags = load(plan)
+        target, package, features, run, driver_class, tags, stages = load(plan)
         self.assertEqual((target, package, features), (("bin", "app"), None, None))
         self.assertIs(driver_class, Driver)
-        self.assertEqual(tags, [])
+        self.assertEqual((tags, stages), ([], None))
         driver = Recorder()
         run(driver)
         self.assertEqual(
@@ -63,7 +64,7 @@ class Loading(unittest.TestCase):
     def test_a_json_step_names_exactly_one_step(self):
         steps = [{"click": "A", "absent": "B"}]
         plan = self.write("plan.json", json.dumps({"example": "app", "steps": steps}))
-        _, _, _, run, _, _ = load(plan)
+        _, _, _, run, *_ = load(plan)
         with self.assertRaisesRegex(PlanError, "names 2 steps"):
             run(Recorder())
 
@@ -73,10 +74,10 @@ class Loading(unittest.TestCase):
             'EXAMPLE = "app"\nPACKAGE = "pkg"\nFEATURES = ["f"]\nTAGS = ["slow"]\n'
             'def run(driver):\n    driver.present("Menu")\n',
         )
-        target, package, features, run, driver_class, tags = load(plan)
+        target, package, features, run, driver_class, tags, stages = load(plan)
         self.assertEqual((target, package, features), (("example", "app"), "pkg", ["f"]))
         self.assertIs(driver_class, Driver)
-        self.assertEqual(tags, ["slow"])
+        self.assertEqual((tags, stages), (["slow"], None))
         driver = Recorder()
         run(driver)
         self.assertEqual(driver.calls, [("present", ("Menu",), {})])
@@ -91,7 +92,7 @@ class Loading(unittest.TestCase):
             'from _game_driver import GameDriver\nBIN = "app"\nDRIVER = GameDriver\n'
             "def run(driver):\n    pass\n",
         )
-        *_, driver_class, _ = load(plan)
+        *_, driver_class, _, _ = load(plan)
         self.assertEqual(driver_class.__name__, "GameDriver")
         self.assertTrue(issubclass(driver_class, Driver))
 
@@ -179,6 +180,109 @@ class Choosing(unittest.TestCase):
         self.assertTrue(chosen(["manual"], True, [], []))
         self.assertTrue(chosen(["manual"], False, ["manual"], []))
         self.assertFalse(chosen(["manual", "perf"], False, ["perf"], []))
+
+
+class ChoosingStages(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+        self.write(
+            "actors",
+            '@stage("goals", "smoke")\ndef check_wander(driver):\n    pass\n'
+            '@stage("goals")\ndef check_park(driver):\n    pass\n'
+            '@stage("doors")\ndef check_gate(driver):\n    pass\n',
+        )
+        self.write(
+            "species",
+            'TAGS = ["manual"]\n@stage("species")\ndef check_wolves(driver):\n    pass\n',
+        )
+        self.write("terrain", 'TAGS = ["editor"]\n')
+
+    def write(self, name, body):
+        head = 'from bevy_remote_driver import Stages\nBIN = "app"\ndef run(driver):\n    pass\n'
+        stages = "stage = Stages()\n" if "@stage" in body else ""
+        (self.dir / f"{name}.py").write_text(head + stages + body)
+
+    def choose(self, only=(), exclude=(), named=()):
+        """The stages chosen of each plan that runs."""
+        paths = {(self.dir / f"{name}.py").resolve() for name in named}
+        running, _ = choose(plans_in([self.dir]), paths, list(only), list(exclude))
+        return {path.stem: picked for path, picked in running}
+
+    def test_every_stage_runs_with_no_tags_chosen(self):
+        self.assertEqual(self.choose(), {"actors": ["wander", "park", "gate"], "terrain": None})
+
+    def test_a_stage_runs_with_any_tag_chosen(self):
+        self.assertEqual(self.choose(["smoke"]), {"actors": ["wander"]})
+        self.assertEqual(self.choose(["smoke", "goals"]), {"actors": ["wander", "park"]})
+        self.assertEqual(self.choose(["smoke", "doors"]), {"actors": ["wander", "gate"]})
+
+    def test_exclude_skips_stages(self):
+        self.assertEqual(self.choose(exclude=["goals", "editor"]), {"actors": ["gate"]})
+
+    def test_a_stage_is_chosen_by_its_name(self):
+        self.assertEqual(self.choose(["park"]), {"actors": ["park"]})
+        # Its plan is `manual`, which its area's tag does not override.
+        self.assertEqual(self.choose(["wolves"]), {"species": ["wolves"]})
+        self.assertEqual(self.choose(["species"]), {})
+
+    def test_a_named_plan_runs_every_stage(self):
+        chosen = self.choose(["smoke"], named=["actors", "terrain"])
+        self.assertEqual(chosen, {"actors": ["wander", "park", "gate"], "terrain": None})
+
+    def test_a_tag_that_nothing_has_is_refused(self):
+        with self.assertRaisesRegex(PlanError, "the tag gaols"):
+            self.choose(["smoke", "gaols"])
+
+    def test_a_plan_that_does_not_load_runs_whatever_the_tags(self):
+        self.write("broken", "import no_such_module\n")
+        self.assertEqual(self.choose(["smoke"]), {"actors": ["wander"], "broken": None})
+
+
+class RunningStages(unittest.TestCase):
+    def test_only_the_stages_chosen_run_each_after_before(self):
+        class Fresh(Stages):
+            def before(self, driver):
+                driver.reset()
+
+        stage = Fresh()
+        for name in ("a", "b", "c"):
+
+            def check(driver, name=name):
+                driver.click(name)
+
+            check.__name__ = f"check_{name}"
+            stage("area")(check)
+        stage.chosen = ["a", "c"]
+        driver = Recorder()
+        stage.run(driver)
+        self.assertEqual(
+            [(name, *args) for name, args, _ in driver.calls],
+            [
+                ("caption", "a"),
+                ("reset",),
+                ("click", "a"),
+                ("caption", "c"),
+                ("reset",),
+                ("click", "c"),
+            ],
+        )
+        self.assertEqual([name for name, _ in stage.times], ["a", "c"])
+
+    def test_a_stage_needs_a_tag_and_a_name_of_its_own(self):
+        stage = Stages()
+
+        def check_a(driver):
+            pass
+
+        with self.assertRaisesRegex(TypeError, "names its tags"):
+            stage()
+        with self.assertRaisesRegex(TypeError, "names its tags"):
+            stage(check_a)
+        stage("area")(check_a)
+        with self.assertRaisesRegex(ValueError, "two stages"):
+            stage("area")(check_a)
 
 
 class Failures(unittest.TestCase):

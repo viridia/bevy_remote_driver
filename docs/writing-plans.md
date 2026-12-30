@@ -59,6 +59,10 @@ Installing the client and setting up the app are in the [README](../README.md).
 9. **Tag a plan that is not a check.** `TAGS = ["manual"]` (in JSON, `"tags": ["manual"]`) keeps
    a measurement or a diagnostic out of a directory run; it runs when named by its path. Other
    tags group plans, such as by feature, to run or skip together.
+10. **Split a long plan into stages**, so a run can take only some of them. `Stages`
+    ([`stages.py`](../src/bevy_remote_driver/stages.py)) has an example. Tag each stage with the
+    feature it checks, and tag the few that every run should include, as `smoke` say. A tag for
+    those left out of quick runs would be forgotten on new stages, and the quick runs would grow.
 
 ## Running a plan
 
@@ -88,10 +92,15 @@ report gives the plan's time, from the app's launch to its close; cargo's `Finis
 the build's. The summary gives each plan's time and the whole run's.
 
 Tags choose among the plans in a directory. `-t physics` runs only the plans tagged `physics`,
-`-x slow` skips those tagged `slow`, and either can be given more than once. A plan tagged
-`manual` is left out unless chosen with `-t manual`. A plan named by its path always runs,
-whatever its tags, so `plans -x slow plans/fall.py` runs the quick plans and that one slow one.
-The summary lists the plans skipped.
+`-x slow` skips those tagged `slow`, and either can be given more than once. A plan tagged `manual`
+is left out unless chosen with `-t manual`. A plan named by its path always runs, whatever its tags,
+so `plans -x slow plans/fall.py` runs the quick plans and that one slow one. The summary lists the
+plans skipped. A tag given to `-t` that nothing has is an error.
+
+In a plan of stages, tags choose among the stages, each of which also has the plan's tags and its
+own name as one. `plans -t smoke -t physics` runs the stages tagged with either, launching only the
+plans that have one, and `plans -t settings` runs the stage `check_settings` alone. A plan named by
+its path runs all its stages. The report gives each stage's time.
 
 When the run is over, on macOS a sound plays (Glass if every plan passed, Basso if not) and a
 notification says how many passed; elsewhere the terminal bell rings. Until then, another plan's

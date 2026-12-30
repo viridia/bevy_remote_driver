@@ -206,19 +206,22 @@ paths (DR6.3). Any exception from the plan's Python is a failure too, reported b
 message, `after` the last step when no step raised it, with the line that raised it when that is
 outside the plan. The exit status is 0 on a pass, 1 on a failure and 2 when the plan could not run.
 
-Given several plans, or a directory standing for its `.py` and `.json` files, the command runs
-them in turn, one app at a time, so a project's whole suite takes one command and one approval.
-A failure does not stop the rest; an interruption does. Tags, which a plan lists in `TAGS` or
-`tags`, choose among a directory's plans: `-t` runs only plans with one of the tags given, `-x`
-skips plans with any, and `manual` is skipped unless `-t manual` is given, so a directory run is
-the project's checks without its measurements. A plan named by path always runs, so one command
-takes a directory less a tag and a few plans with it; paths and tags may come in any order. Every
-plan is loaded first to read its tags. Each plan starts with a line naming it
-and its place in the run (`3 of 12`), printed before its build, since its report comes only at its
-end. Its window's title names it too, set on each launch, and a `caption` step adds which part of
-the plan is running, so someone watching the window can tell. A summary of one line per plan, with its time,
-the whole run's time, and the plans skipped follows the last report, and the exit status is the worst of the plans'. The run then says it is over,
-once, since a window closing does not tell a developer working elsewhere whether another will come
+Given several plans, or a directory standing for its `.py` and `.json` files, the command runs them
+in turn, one app at a time, so a project's whole suite takes one command and one approval. A failure
+does not stop the rest; an interruption does. Tags, which a plan lists in `TAGS` or `tags`, choose
+among a directory's plans: `-t` runs only plans with one of the tags given, `-x` skips plans with
+any, and `manual` is skipped unless `-t manual` is given, so a directory run is the project's checks
+without its measurements. A plan named by path always runs, so one command takes a directory less a
+tag and a few plans with it; paths and tags may come in any order. Every plan is loaded first to
+read its tags; one that does not load runs whatever the tags, so its error is reported. A plan of
+stages (`Stages`, its module's `stage`) is chosen by stage instead: each has its own tags, its name
+and its plan's tags, the plan runs if any stage is chosen, and `Stages.run` runs those alone. Each
+plan starts with a line naming it and its place in the run (`3 of 12`), printed before its build,
+since its report comes only at its end. Its window's title names it too, set on each launch, and a
+`caption` step adds which part of the plan is running, so someone watching the window can tell. A
+summary of one line per plan, with its time, the whole run's time, and the plans skipped follows the
+last report, and the exit status is the worst of the plans'. The run then says it is over, once,
+since a window closing does not tell a developer working elsewhere whether another will come
 forward: on macOS a sound (Glass for a pass, Basso otherwise) and a notification, elsewhere the
 terminal bell.
 
